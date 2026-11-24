@@ -2235,3 +2235,71 @@ select:focus {
 .system-monitor__check { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 11px 14px; border: 1px solid #dbe5f0; border-radius: 8px; }
 .system-monitor__error { padding: 10px; color: #991b1b; background: #fee2e2; border-radius: 8px; }
 .system-monitor__errors { padding-left: 20px; }
+
+
+/* Responsive hero: keep all foreground elements in normal document flow. */
+@media (max-width: 900px) {
+  .hero-section {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 24px;
+    height: auto !important;
+    min-height: calc(100svh - 78px);
+    padding: clamp(40px, 8vw, 72px) clamp(18px, 5vw, 40px) 24px !important;
+  }
+  .hero-content {
+    order: 0;
+    width: 100%;
+    min-width: 0;
+  }
+  .hero-destination-label {
+    position: relative;
+    inset: auto;
+    order: 1;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 16px;
+    gap: 6px;
+    overflow-wrap: anywhere;
+  }
+  .hero-image-credit {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .hero-section button.scroll-cue {
+    position: relative;
+    inset: auto;
+    order: 2;
+    align-self: center;
+    flex-shrink: 0;
+    margin: 0;
+    transform: none;
+  }
+  .hero-trust-line {
+    display: block;
+    margin-top: 20px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 640px) {
+  .hero-title {
+    font-size: clamp(2rem, 9vw, 3.4rem) !important;
+    line-height: 1.08;
+    margin-top: 16px;
+    overflow-wrap: anywhere;
+  }
+  .hero-eyebrow {
+    font-size: .7rem;
+    letter-spacing: .13em;
+    line-height: 1.5;
+  }
+  .hero-eyebrow::before { flex-shrink: 0; width: 22px; }
+  .hero-description { margin-top: 18px; }
+  .hero-actions { margin-top: 24px; gap: 12px; }
+  .hero-actions > button { box-sizing: border-box; max-width: 100%; }
+}
