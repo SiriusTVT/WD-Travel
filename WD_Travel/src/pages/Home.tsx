@@ -331,9 +331,9 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
         throw new Error('No fue posible guardar la cotización.');
       }
 
-      const result: { notificationSent?: boolean } = await response.json();
+      const result: { id: string; notificationSent?: boolean } = await response.json();
       setNotificationSent(result.notificationSent === true);
-      onBookingSubmit(booking);
+      onBookingSubmit({ ...booking, id: result.id });
       setSubmitted(true);
     } catch (error) {
       console.error('Error enviando la cotización:', error);

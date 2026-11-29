@@ -3,8 +3,9 @@
 ## Seguridad
 
 - Las sesiones de administrador se guardan en MongoDB (`sessions`) y se revocan al cerrar sesión o al reconfigurar el doble factor de una cuenta.
-- Los límites de intentos (inicio de sesión por IP y por cuenta, y envíos de cotizaciones por IP) se guardan en MongoDB (`rate_limits`), así que sobreviven reinicios y se comparten entre instancias.
-- El formulario de cotización tiene un campo trampa (honeypot) y exige aceptar la política de privacidad. La política está en `/politica-de-privacidad` y es un borrador: revísala con un asesor legal antes de publicarla.
+- El acceso al gestor de cuentas dura 15 minutos y se revoca en el servidor al cerrar sesión.
+- Los límites de intentos (inicio de sesión por IP y por cuenta, y envíos de cotizaciones por IP) se guardan en MongoDB (`rate_limits`), así que sobreviven reinicios y se comparten entre instancias. Cada solicitud reserva un intento de forma atómica.
+- El formulario de cotización tiene un campo trampa (honeypot) y exige aceptar la política de privacidad. El servidor valida los datos del viaje, asigna el identificador e inicializa los pagos y el estado de la cotización. La política está en `/politica-de-privacidad` y es un borrador: revísala con un asesor legal antes de publicarla.
 - Las cédulas se cifran al guardarse. Al iniciar el servidor se cifran también los registros que ya estaban en texto plano.
 - Las cabeceras de seguridad (CSP, HSTS y anti-iframe) las aplica `helmet`.
 

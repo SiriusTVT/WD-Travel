@@ -11,6 +11,8 @@ const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
 const QRCode = require('qrcode');
 const helmet = require('helmet');
+const { buildPublicQuote } = require('./public-quote.cjs');
+const { reserveAttempt, refundAttempt } = require('./rate-limit.cjs');
 const {
   buildOtpauthUrl,
   decryptSecret,
@@ -66,7 +68,7 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", 'https://www.instagram.com', 'https://*.cdninstagram.com'],
+      scriptSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
       imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -81,6 +83,10 @@ app.use(helmet({
   },
   crossOriginEmbedderPolicy: false
 }));
+app.use('/api', (_request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  next();
+});
 app.use(express.json({ limit: '50kb' }));
 app.set('trust proxy', 1);
 
@@ -113,12 +119,6 @@ app.use((request, response, next) => {
   });
   next();
 });
-
-function getAdminSessionSignature(payload) {
-  return createHmac('sha256', ADMIN_SESSION_SECRET)
-    .update(payload)
-    .digest('hex');
-}
 
 function getCookieValue(request, name) {
   const cookie = request.headers.cookie
@@ -169,38 +169,9 @@ async function revokeAdminSession(request) {
   }
 }
 
-function getAccountCreationSession(request) {
-  const cookie = request.headers.cookie
-    ?.split(';')
-    .map(value => value.trim())
-    .find(value => value.startsWith(`${ACCOUNT_CREATION_COOKIE}=`));
-  const session = cookie?.slice(ACCOUNT_CREATION_COOKIE.length + 1);
-  const [payload, signature] = session?.split('.') || [];
-
-  if (!payload || !signature || !/^[a-f\d]{64}$/i.test(signature)) return null;
-
-  const expected = Buffer.from(getAdminSessionSignature(payload), 'hex');
-  const provided = Buffer.from(signature, 'hex');
-  if (!timingSafeEqual(expected, provided)) return null;
-
-  let sessionData;
-  try {
-    sessionData = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  } catch {
-    return null;
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    sessionData.purpose !== 'account-creation'
-    || !Number.isSafeInteger(sessionData.issuedAt)
-    || sessionData.issuedAt > now
-    || now - sessionData.issuedAt > ACCOUNT_CREATION_SESSION_TTL_SECONDS
-  ) {
-    return null;
-  }
-
-  return sessionData;
+function accountCreationTokenHash(token) {
+  return createHmac('sha256', ADMIN_SESSION_SECRET)
+    .update('account-creation:').update(token).digest('hex');
 }
 
 function requireRoles(...allowedRoles) {
@@ -317,12 +288,16 @@ async function requireClientLock(request, response, next) {
   }
 }
 
-function requireAccountCreationSession(request, response, next) {
-  if (!CREATE_ACCOUNT_SECRET) {
+async function requireAccountCreationSession(request, response, next) {
+  if (!CREATE_ACCOUNT_SECRET || CREATE_ACCOUNT_SECRET.length < 32) {
     response.status(503).json({ error: 'El acceso de creación de cuentas no está configurado.' });
     return;
   }
-  if (!getAccountCreationSession(request)) {
+  const token = getCookieValue(request, ACCOUNT_CREATION_COOKIE);
+  const session = /^[A-Za-z0-9_-]{43}$/.test(token) && await sessionsCollection.findOne({
+    purpose: 'account-creation', tokenHash: accountCreationTokenHash(token), expiresAt: { $gt: new Date() }
+  }, { projection: { _id: 1 } });
+  if (!session) {
     response.status(401).json({ error: 'Ingresa el código secreto para continuar.' });
     return;
   }
@@ -368,47 +343,6 @@ async function createTwoFactorEnrollment(email) {
 const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 
-// Contadores guardados en MongoDB: sobreviven reinicios y se comparten entre instancias.
-async function isRateLimited(key, limit) {
-  const entry = await rateLimitsCollection.findOne({ _id: key, resetAt: { $gt: new Date() } });
-  return Boolean(entry && entry.count >= limit);
-}
-
-async function recordAttempt(key, windowMs) {
-  const now = new Date();
-  const updated = await rateLimitsCollection.findOneAndUpdate(
-    { _id: key, resetAt: { $gt: now } },
-    { $inc: { count: 1 } },
-    { returnDocument: 'after' }
-  );
-  if (updated) return;
-
-  try {
-    await rateLimitsCollection.updateOne(
-      { _id: key },
-      { $set: { count: 1, resetAt: new Date(now.getTime() + windowMs) } },
-      { upsert: true }
-    );
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-  }
-}
-
-async function clearAttempts(key) {
-  await rateLimitsCollection.deleteOne({ _id: key });
-}
-
-// Cuenta el intento por IP y por cuenta, para frenar la fuerza bruta contra una contraseña.
-async function recordLoginFailure(ipAddress, email) {
-  await recordAttempt(`login-ip:${ipAddress}`, LOGIN_ATTEMPT_WINDOW_MS);
-  if (email) await recordAttempt(`login-account:${email}`, LOGIN_ATTEMPT_WINDOW_MS);
-}
-
-async function clearLoginAttempts(ipAddress, email) {
-  await clearAttempts(`login-ip:${ipAddress}`);
-  if (email) await clearAttempts(`login-account:${email}`);
-}
-
 app.post('/api/createcount/access', async (request, response) => {
   if (!CREATE_ACCOUNT_SECRET || CREATE_ACCOUNT_SECRET.length < 32) {
     response.status(503).json({ error: 'El acceso de creación de cuentas no está configurado correctamente.' });
@@ -416,14 +350,14 @@ app.post('/api/createcount/access', async (request, response) => {
   }
 
   const ipAddress = request.ip || request.socket.remoteAddress || 'unknown';
-  if (await isRateLimited(`login-ip:${ipAddress}`, LOGIN_MAX_ATTEMPTS)) {
+  const ipSlot = await reserveAttempt(rateLimitsCollection, `createcount-ip:${ipAddress}`, LOGIN_MAX_ATTEMPTS, LOGIN_ATTEMPT_WINDOW_MS);
+  if (!ipSlot) {
     response.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos e inténtalo nuevamente.' });
     return;
   }
 
   const secret = request.body?.secret;
   if (typeof secret !== 'string' || secret.length > 512) {
-    await recordLoginFailure(ipAddress, '');
     response.status(401).json({ error: 'El código secreto no es válido.' });
     return;
   }
@@ -431,20 +365,21 @@ app.post('/api/createcount/access', async (request, response) => {
   const expected = createHash('sha256').update(CREATE_ACCOUNT_SECRET).digest();
   const provided = createHash('sha256').update(secret).digest();
   if (!timingSafeEqual(expected, provided)) {
-    await recordLoginFailure(ipAddress, '');
     response.status(401).json({ error: 'El código secreto no es válido.' });
     return;
   }
 
-  await clearLoginAttempts(ipAddress, '');
-  const payload = Buffer.from(JSON.stringify({
+  await refundAttempt(rateLimitsCollection, ipSlot);
+  const token = randomBytes(32).toString('base64url');
+  await sessionsCollection.insertOne({
     purpose: 'account-creation',
-    issuedAt: Math.floor(Date.now() / 1000)
-  })).toString('base64url');
+    tokenHash: accountCreationTokenHash(token),
+    expiresAt: new Date(Date.now() + ACCOUNT_CREATION_SESSION_TTL_SECONDS * 1000)
+  });
   const secure = getSecureCookieAttribute(request);
   response.setHeader(
     'Set-Cookie',
-    `${ACCOUNT_CREATION_COOKIE}=${payload}.${getAdminSessionSignature(payload)}; HttpOnly; SameSite=Strict; Path=/api/createcount; Max-Age=${ACCOUNT_CREATION_SESSION_TTL_SECONDS}${secure}`
+    `${ACCOUNT_CREATION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/api/createcount; Max-Age=${ACCOUNT_CREATION_SESSION_TTL_SECONDS}${secure}`
   );
   response.json({ authorized: true });
 });
@@ -453,7 +388,9 @@ app.get('/api/createcount/session', requireAccountCreationSession, (request, res
   response.json({ authorized: true });
 });
 
-app.post('/api/createcount/logout', (request, response) => {
+app.post('/api/createcount/logout', async (request, response) => {
+  const token = getCookieValue(request, ACCOUNT_CREATION_COOKIE);
+  if (token) await sessionsCollection.deleteOne({ purpose: 'account-creation', tokenHash: accountCreationTokenHash(token) });
   const secure = getSecureCookieAttribute(request);
   response.setHeader(
     'Set-Cookie',
@@ -471,6 +408,7 @@ app.post('/api/createcount/accounts', requireAccountCreationSession, async (requ
 
   if (
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    || email.length > 254
     || typeof password !== 'string'
     || password.length < 12
     || password.length > 256
@@ -540,7 +478,8 @@ app.post('/api/createcount/accounts/two-factor', requireAccountCreationSession, 
 
 app.post('/api/admin/login', async (request, response, next) => {
   const ipAddress = request.ip || request.socket.remoteAddress || 'unknown';
-  if (await isRateLimited(`login-ip:${ipAddress}`, LOGIN_MAX_ATTEMPTS)) {
+  const ipSlot = await reserveAttempt(rateLimitsCollection, `login-ip:${ipAddress}`, LOGIN_MAX_ATTEMPTS, LOGIN_ATTEMPT_WINDOW_MS);
+  if (!ipSlot) {
     response.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos e inténtalo nuevamente.' });
     return;
   }
@@ -554,7 +493,8 @@ app.post('/api/admin/login', async (request, response, next) => {
     return;
   }
 
-  if (await isRateLimited(`login-account:${email}`, ACCOUNT_MAX_ATTEMPTS)) {
+  const accountSlot = await reserveAttempt(rateLimitsCollection, `login-account:${email}`, ACCOUNT_MAX_ATTEMPTS, LOGIN_ATTEMPT_WINDOW_MS);
+  if (!accountSlot) {
     response.status(429).json({ error: 'Demasiados intentos para esta cuenta. Espera 15 minutos e inténtalo nuevamente.' });
     return;
   }
@@ -562,7 +502,6 @@ app.post('/api/admin/login', async (request, response, next) => {
   try {
     const user = await usersCollection.findOne({ email });
     if (typeof password === 'string' && password.length > 256) {
-      await recordLoginFailure(ipAddress, email);
       response.status(401).json({ error: 'Correo o contraseña incorrectos.' });
       return;
     }
@@ -570,7 +509,6 @@ app.post('/api/admin/login', async (request, response, next) => {
       ? await verifyPassword(password, user.passwordHash)
       : await verifyPassword(password, '00000000000000000000000000000000:' + '0'.repeat(128));
     if (!user || !validPassword || !['admin', 'advisor'].includes(user.role)) {
-      await recordLoginFailure(ipAddress, email);
       response.status(401).json({ error: 'Correo o contraseña incorrectos.' });
       return;
     }
@@ -587,7 +525,6 @@ app.post('/api/admin/login', async (request, response, next) => {
       : '';
     const step = verifyTotp(decryptSecret(user.twoFactorSecret, TOTP_ENCRYPTION_KEY), code);
     if (step === null) {
-      await recordLoginFailure(ipAddress, email);
       response.status(401).json({ error: 'Correo, contraseña o código de verificación incorrectos.' });
       return;
     }
@@ -596,6 +533,7 @@ app.post('/api/admin/login', async (request, response, next) => {
     const replayCheck = await usersCollection.updateOne(
       {
         _id: user._id,
+        twoFactorSecret: user.twoFactorSecret,
         $or: [
           { twoFactorLastStep: null },
           { twoFactorLastStep: { $exists: false } },
@@ -605,12 +543,11 @@ app.post('/api/admin/login', async (request, response, next) => {
       { $set: { twoFactorLastStep: step } }
     );
     if (replayCheck.matchedCount === 0) {
-      await recordLoginFailure(ipAddress, email);
       response.status(401).json({ error: 'Correo, contraseña o código de verificación incorrectos.' });
       return;
     }
 
-    await clearLoginAttempts(ipAddress, email);
+    await Promise.all([ipSlot, accountSlot].map(slot => refundAttempt(rateLimitsCollection, slot)));
     const token = await createAdminSession(user.email);
     const secure = getSecureCookieAttribute(request);
     response.setHeader(
@@ -1045,11 +982,11 @@ app.post('/api/quotes', async (request, response) => {
   const quote = request.body;
   const ipAddress = request.ip || request.socket.remoteAddress || 'unknown';
 
-  if (await isRateLimited(`quotes-ip:${ipAddress}`, QUOTE_MAX_SUBMISSIONS)) {
+  const slot = await reserveAttempt(rateLimitsCollection, `quotes-ip:${ipAddress}`, QUOTE_MAX_SUBMISSIONS, QUOTE_WINDOW_MS);
+  if (!slot) {
     response.status(429).json({ error: 'Recibimos muchas solicitudes desde tu conexión. Espera unos minutos e inténtalo nuevamente.' });
     return;
   }
-  await recordAttempt(`quotes-ip:${ipAddress}`, QUOTE_WINDOW_MS);
 
   // Campo trampa (honeypot): los bots suelen llenar todos los campos. Se responde como si se guardara.
   if (quote && typeof quote === 'object' && typeof quote.website === 'string' && quote.website.trim() !== '') {
@@ -1057,17 +994,8 @@ app.post('/api/quotes', async (request, response) => {
     return;
   }
 
-  if (
-    !quote ||
-    typeof quote !== 'object' ||
-    typeof quote.firstName !== 'string' ||
-    typeof quote.lastName !== 'string' ||
-    typeof quote.phone !== 'string' ||
-    typeof quote.cedula !== 'string' ||
-    typeof quote.route !== 'string' ||
-    typeof quote.travelDate !== 'string' ||
-    quote.privacyAccepted !== true
-  ) {
+  const fields = buildPublicQuote(quote);
+  if (!fields) {
     response.status(400).json({
       error: 'La información de la cotización es inválida o falta aceptar la política de privacidad.'
     });
@@ -1075,23 +1003,12 @@ app.post('/api/quotes', async (request, response) => {
   }
 
   try {
-    const id = quote.id || randomBytes(16).toString('hex');
-    const { website: _website, privacyAccepted: _privacyAccepted, ...fields } = quote;
-    const createdAt = new Date();
-    const savedQuote = protectBookingFields({
-      ...fields,
-      id,
-      source: 'website',
-      quoteStatus: 'PENDING',
-      quoteDate: fields.quoteDate || createdAt.toISOString().split('T')[0],
-      privacyAcceptedAt: createdAt,
-      createdAt
-    });
+    const savedQuote = protectBookingFields(fields);
     const result = await quotesCollection.insertOne(savedQuote);
     console.log(`Cotización guardada correctamente: ${result.insertedId}`);
 
-    const notificationSent = await sendQuoteNotification({ ...fields, id, createdAt });
-    response.status(201).json({ saved: true, id, notificationSent });
+    const notificationSent = await sendQuoteNotification(fields);
+    response.status(201).json({ saved: true, id: fields.id, notificationSent });
   } catch (error) {
     console.error('Error guardando la cotización:', error);
     response.status(500).json({ error: 'No fue posible guardar la cotización.' });
@@ -1327,6 +1244,20 @@ app.delete(['/api/sales/:id', '/api/purchases/:id'], requireAdministrator, requi
     console.error('Error eliminando la compra:', error);
     response.status(500).json({ error: 'No fue posible eliminar la compra.' });
   }
+});
+
+app.use('/api', (_request, response) => {
+  response.status(404).json({ error: 'Recurso no encontrado.' });
+});
+
+app.use('/api', (error, _request, response, next) => {
+  if (response.headersSent) return next(error);
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500
+    ? error.status : 500;
+  if (status === 500) console.error('Error interno al procesar una solicitud de la API.');
+  response.status(status).json({
+    error: status === 500 ? 'No fue posible procesar la solicitud.' : 'La solicitud no es válida.'
+  });
 });
 
 app.use(express.static(path.join(__dirname, 'dist')));
