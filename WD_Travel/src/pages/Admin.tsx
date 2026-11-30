@@ -432,7 +432,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
 
   const [newBooking, setNewBooking] = useState({
     quoteDate: getLocalDateString(),
-    purchaseDate: '',
+    purchaseDate: getLocalDateString(),
     firstName: '',
     lastName: '',
     phoneCountryCode: '+57',
@@ -469,7 +469,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
     setReturnDestination('');
     setNewBooking({
       quoteDate: getLocalDateString(),
-      purchaseDate: '',
+      purchaseDate: getLocalDateString(),
       firstName: '',
       lastName: '',
       phoneCountryCode: '+57',
@@ -525,7 +525,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
     const phoneParts = getPhoneParts(booking.phone);
     setNewBooking({
       quoteDate: booking.quoteDate || booking.purchaseDate,
-      purchaseDate: booking.purchaseDate,
+      purchaseDate: booking.purchaseDate || getLocalDateString(),
       ...primaryName,
       ...phoneParts,
       cedula: booking.cedula,
@@ -653,15 +653,21 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
     });
   };
 
+  const bookingForEdit = bookings.find(booking => booking.id === editingBookingId);
+  const registeringPurchase = !editingQuote && (
+    Boolean(editingBookingId) || manualRecordType === 'PURCHASE' ||
+    newBooking.paymentStatus === 'ABONADO' || newBooking.paymentStatus === 'PAGADO'
+  );
+  const minimumTravelDate = editingBookingId ? undefined
+    : registeringPurchase ? newBooking.purchaseDate : getLocalDateString();
+
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    const bookingForEdit = bookings.find(booking => booking.id === editingBookingId);
-    const hasPaymentAgreement = newBooking.paymentStatus === 'ABONADO' || newBooking.paymentStatus === 'PAGADO';
-    const registeringPurchase = completingQuote ||
-      manualRecordType === 'PURCHASE' ||
-      hasPaymentAgreement ||
-      Boolean(bookingForEdit?.purchaseDate);
+    if (registeringPurchase && (!isValidDate(newBooking.purchaseDate) || newBooking.purchaseDate > getLocalDateString())) {
+      window.alert('Selecciona hoy o una fecha anterior como fecha de venta.');
+      return;
+    }
     const adultCount = Number(newBooking.adultCount);
     const childCount = Number(newBooking.childCount);
     const hasInvalidPassengerCounts =
@@ -691,7 +697,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
       );
     const hasInvalidDates =
       !isValidDate(newBooking.travelDate) ||
-      (!editingBookingId && newBooking.travelDate < getLocalDateString()) ||
+      (minimumTravelDate && newBooking.travelDate < minimumTravelDate) ||
       ((newBooking.serviceType === 'HOTEL' || newBooking.tripType === 'ROUND_TRIP') && (
         !isValidDate(newBooking.returnDate) ||
         newBooking.returnDate < newBooking.travelDate
@@ -901,9 +907,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
       return;
     }
 
-    const purchaseDate = registeringPurchase
-      ? existingBooking?.purchaseDate || newBooking.purchaseDate || getLocalDateString()
-      : existingBooking?.purchaseDate || '';
+    const purchaseDate = registeringPurchase ? newBooking.purchaseDate : '';
     const finalPaidAmount = newBooking.paymentStatus === 'PAGADO'
       ? totalValue
       : Math.min(paidAmount, totalValue);
@@ -1104,7 +1108,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
   const filteredClientGroups = activeView === 'quotes'
     ? pendingQuoteGroups
     : activeView === 'sentQuotes' ? sentQuoteGroups : purchaseGroups;
-  const adminPackageCategories = getAvailablePackageCategories(getLocalDateString());
+  const adminPackageCategories = getAvailablePackageCategories(registeringPurchase && newBooking.purchaseDate ? newBooking.purchaseDate : getLocalDateString());
   const selectedAdminPackageValue = newBooking.packageType && newBooking.packageName
     ? `${newBooking.packageType}::${newBooking.packageName}`
     : '';
@@ -1113,7 +1117,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
       category.id === newBooking.packageType &&
       category.packages.some(travelPackage => travelPackage.title === newBooking.packageName)
     );
-  const editedPurchaseAmount = Number(bookings.find(booking => booking.id === editingBookingId)?.paidAmount) || 0;
+  const editedPurchaseAmount = Number(bookingForEdit?.paidAmount) || 0;
 
   const formatCurrency = (amount: number) => amount.toLocaleString('es-CO', { style: 'currency', currency: 'COP' });
   const formatAmountInput = (amount: number | '') => amount === '' ? '' : amount.toLocaleString('es-CO');
@@ -1707,7 +1711,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
                 <div key={`${trip.recordType}-${trip.id}-${index}`} style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #e2e8f0' }}>
                   <strong>{trip.recordType === 'purchase' ? 'Compra registrada' : 'Cotización'}</strong>
                   <div>{trip.packageName || SERVICE_TYPE_LABELS[getServiceType(trip)]} · {getBookingRoute(trip)}</div>
-                  <div>Viaje: {formatDisplayDate(trip.travelDate)} · Registro: {formatDisplayDate(trip.quoteDate || trip.purchaseDate)}</div>
+                  <div>Viaje: {formatDisplayDate(trip.travelDate)} · {trip.recordType === 'purchase' ? 'Venta' : 'Cotización'}: {formatDisplayDate(trip.recordType === 'purchase' ? trip.purchaseDate : trip.quoteDate || '')}</div>
                   {trip.recordType === 'purchase' && <div>Valor: {formatCurrency(trip.totalValue)}</div>}
                 </div>
               )) : <p>No hay otros viajes registrados para esta cédula.</p>}
@@ -1776,14 +1780,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
                   <select
                     id="admin-record-type"
                     value={manualRecordType}
-                    onChange={event => {
-                      const recordType = event.target.value as 'QUOTE' | 'PURCHASE';
-                      setManualRecordType(recordType);
-                      setNewBooking(current => ({
-                        ...current,
-                        purchaseDate: recordType === 'PURCHASE' ? getLocalDateString() : ''
-                      }));
-                    }}
+                    onChange={event => setManualRecordType(event.target.value as 'QUOTE' | 'PURCHASE')}
                     style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #d1d5db' }}
                   >
                     <option value="QUOTE">Cotización para seguimiento</option>
@@ -1804,9 +1801,9 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
                 </select>
                 <small style={{ color: '#64748b' }}>La página web se identifica automáticamente desde el formulario público.</small>
               </div>
-              {manualRecordType === 'PURCHASE' && !editingBookingId && !completingQuote && !editingQuote && (
+              {registeringPurchase && !addingPayment && (
                 <div>
-                  <label htmlFor="admin-purchase-date" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', marginBottom: '4px' }}>Fecha de compra:</label>
+                  <label htmlFor="admin-purchase-date" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', marginBottom: '4px' }}>Fecha de venta</label>
                   <input
                     id="admin-purchase-date"
                     required
@@ -2093,11 +2090,11 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
               <div style={{ display: 'grid', gridTemplateColumns: (newBooking.serviceType === 'HOTEL' || newBooking.tripType === 'ROUND_TRIP') ? '1fr 1fr' : '1fr', gap: '10px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', marginBottom: '4px' }}>{newBooking.serviceType === 'HOTEL' ? 'Fecha de ingreso:' : 'Fecha Viaje:'}</label>
-                  <input required type="date" min={!editingBookingId ? getLocalDateString() : undefined} value={newBooking.travelDate} onChange={e => setNewBooking({...newBooking, travelDate: e.target.value})} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
+                  <input required type="date" min={minimumTravelDate} value={newBooking.travelDate} onChange={e => setNewBooking({...newBooking, travelDate: e.target.value})} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
                 </div>
                 {(newBooking.serviceType === 'HOTEL' || newBooking.tripType === 'ROUND_TRIP') && <div>
                   <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', marginBottom: '4px' }}>{newBooking.serviceType === 'HOTEL' ? 'Fecha de salida:' : 'Fecha Regreso:'}</label>
-                  <input required type="date" min={newBooking.travelDate || (!editingBookingId ? getLocalDateString() : undefined)} value={newBooking.returnDate} onChange={e => setNewBooking({...newBooking, returnDate: e.target.value})} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
+                  <input required type="date" min={newBooking.travelDate || minimumTravelDate} value={newBooking.returnDate} onChange={e => setNewBooking({...newBooking, returnDate: e.target.value})} style={{ width: '100%', padding: '8px', borderRadius: '6px' }} />
                 </div>}
               </div>
 
