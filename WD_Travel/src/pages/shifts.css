@@ -1,0 +1,8 @@
+.wd-shift { max-width: 1120px; margin: 1rem auto; padding: 1.25rem; background: white; color: #173964; border-radius: 12px; }
+.wd-shift form { display: grid; gap: .9rem; max-width: 28rem; }
+.wd-shift label { display: inline-grid; gap: .35rem; }
+.wd-shift input, .wd-shift textarea { border: 1px solid #94a3b8; border-radius: 6px; padding: .6rem; font: inherit; }
+.wd-shift button { padding: .6rem 1rem; margin: .3rem; border: 0; border-radius: 6px; background: #184878; color: white; cursor: pointer; }
+.wd-shift-scroll { overflow-x: auto; }
+.wd-shift table { width: 100%; border-collapse: collapse; }
+.wd-shift th, .wd-shift td { padding: .6rem; text-align: left; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; }

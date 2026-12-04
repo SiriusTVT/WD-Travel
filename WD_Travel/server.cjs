@@ -63,6 +63,7 @@ let usersCollection;
 let sessionsCollection;
 let rateLimitsCollection;
 let clientLocksCollection;
+let shiftsCollection;
 
 app.use(helmet({
   contentSecurityPolicy: {
@@ -197,7 +198,7 @@ function requireRoles(...allowedRoles) {
         return;
       }
 
-      request.authUser = { email: user.email, role: user.role };
+      request.authUser = { id: user._id, email: user.email, role: user.role };
       next();
     } catch (error) {
       next(error);
@@ -205,7 +206,25 @@ function requireRoles(...allowedRoles) {
   }
 }
 
-const requireAdmin = requireRoles('admin', 'advisor');
+const requireStaff = requireRoles('admin', 'advisor');
+const requireAdvisor = requireRoles('advisor');
+const localDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
+function shiftKey(user, now = new Date()) {
+  return { accountId: user.id, day: localDate.format(now) };
+}
+
+const requireAdmin = [requireStaff, async (request, response, next) => {
+  const user = request.authUser;
+  if (user.role === 'advisor' && !await shiftsCollection.findOne(
+    { ...shiftKey(user), active: true }, { projection: { _id: 1 } }
+  )) {
+    return response.status(403).json({ error: 'Debes registrar tu entrada para trabajar.' });
+  }
+  next();
+}];
 const requireAdministrator = requireRoles('admin');
 
 // Shallow readiness: checks the database without modifying any documents.
@@ -560,7 +579,58 @@ app.post('/api/admin/login', async (request, response, next) => {
   }
 });
 
-app.get('/api/admin/session', requireAdmin, (request, response) => {
+app.get('/api/shifts/mine', requireAdvisor, async (request, response) => {
+  const row = await shiftsCollection.findOne(shiftKey(request.authUser), {
+    projection: { day: 1, active: 1, enteredAt: 1, exitedAt: 1 }
+  });
+  response.json({ shift: row });
+});
+
+app.post('/api/shifts/entry', requireAdvisor, async (request, response) => {
+  const { name, cedula } = request.body || {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 120 ||
+      typeof cedula !== 'string' || !/^\d{5,15}$/.test(cedula)) {
+    return response.status(400).json({ error: 'Ingresa tu nombre y una cédula de 5 a 15 dígitos.' });
+  }
+  const now = new Date();
+  try {
+    await shiftsCollection.insertOne({
+      ...shiftKey(request.authUser, now), email: request.authUser.email, name: name.trim(),
+      ...protectSensitiveFields({ cedula }), enteredAt: now, active: true
+    });
+  } catch (error) {
+    if (error.code === 11000) return response.status(409).json({ error: 'Ya registraste tu entrada de hoy.' });
+    throw error;
+  }
+  response.status(201).json({ ok: true });
+});
+
+app.post('/api/shifts/exit', requireAdvisor, async (request, response) => {
+  const { observation = '' } = request.body || {};
+  if (typeof observation !== 'string' || observation.length > 2000) {
+    return response.status(400).json({ error: 'La observación debe tener máximo 2000 caracteres.' });
+  }
+  const now = new Date();
+  const result = await shiftsCollection.updateOne({ ...shiftKey(request.authUser, now), active: true }, {
+    $unset: { active: '' }, $set: { exitedAt: now, observation: observation.trim() }
+  });
+  if (!result.matchedCount) return response.status(409).json({ error: 'No hay una jornada activa hoy.' });
+  response.json({ ok: true });
+});
+
+app.get('/api/shifts/report', requireAdministrator, async (request, response) => {
+  const today = localDate.format(new Date());
+  const day = request.query.day ?? today;
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    return response.status(400).json({ error: 'Selecciona una fecha válida.' });
+  }
+  const rows = await shiftsCollection.find({ day }).sort({ enteredAt: -1 }).toArray();
+  response.json({ today, day, rows: rows.map(({ accountId, ...row }) => ({
+    ...row, ...revealSensitiveFields({ cedula: row.cedula }), active: row.day === today && row.active === true
+  })) });
+});
+
+app.get('/api/admin/session', requireStaff, (request, response) => {
   response.json({ authenticated: true, role: request.authUser.role });
 });
 
@@ -1274,6 +1344,9 @@ async function start() {
   sessionsCollection = database.collection('sessions');
   rateLimitsCollection = database.collection('rate_limits');
   clientLocksCollection = database.collection('client_locks');
+  shiftsCollection = database.collection('advisor_shifts');
+  await shiftsCollection.createIndex({ accountId: 1, day: 1 }, { unique: true });
+  await shiftsCollection.createIndex({ day: 1, enteredAt: -1 });
   await database.command({ ping: 1 });
   await usersCollection.createIndex({ email: 1 }, { unique: true });
   await sessionsCollection.createIndex({ tokenHash: 1 }, { unique: true });
