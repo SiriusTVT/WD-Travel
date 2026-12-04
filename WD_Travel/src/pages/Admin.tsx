@@ -826,6 +826,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
       lastName,
       passenger: passengerName,
       phone: `${newBooking.phoneCountryCode} ${newBooking.phone.trim()}`,
+      ...(existingBooking?.email && { email: existingBooking.email }),
       cedula: newBooking.cedula,
       documentType: newBooking.documentType,
       route: finalRoute,
@@ -1596,6 +1597,7 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
                                     </span>
                                   </div>
                                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px 18px', color: '#374151' }}>
+                                    {trip.email && <div><strong>Correo electrónico:</strong> {trip.email}</div>}
                                     {isQuote && <div><strong>Asesor responsable:</strong> {trip.advisorEmail || 'Pendiente de asignación'}</div>}
                                     {isQuote && <div><strong>Estado de cotización:</strong> {trip.quoteStatus === 'PURCHASED' ? 'Compra registrada' : trip.quoteStatus === 'SENT' ? 'Enviada' : 'Pendiente'}</div>}
                                     <div><strong>Destino / ruta:</strong> {tripRoute}</div>

@@ -727,6 +727,7 @@ async function sendQuoteNotification(quote) {
   const details = [
     { label: 'Nombre', value: passengerName },
     { label: 'Teléfono / WhatsApp', value: quote.phone },
+    { label: 'Correo electrónico', value: quote.email },
     { label: 'Tipo de documento', value: quote.documentType },
     { label: 'Ruta', value: quote.route },
     { label: 'Tipo de viaje', value: tripType },

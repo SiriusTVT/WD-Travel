@@ -40,3 +40,14 @@ test('accepts tickets, hotels, combined trips and packages', () => {
     assert.equal(quote.packageName, serviceType === 'PAQUETES' ? 'Ejemplo' : undefined);
   }
 });
+
+test('handles the optional customer email independently of the advisor account', () => {
+  const email = 'Maria.Perez+viajes@example.com';
+  assert.equal(buildPublicQuote({ ...form, email: ` ${email} ` }).email, email);
+  for (const value of [undefined, '', '  ']) {
+    assert.ok(!Object.hasOwn(buildPublicQuote({ ...form, email: value }), 'email'));
+  }
+  for (const value of ['sin-arroba', 'a@-example.com', 'a@example.com,b@example.com', 'a'.repeat(250) + '@example.com', {}]) {
+    assert.equal(buildPublicQuote({ ...form, email: value }), null);
+  }
+});

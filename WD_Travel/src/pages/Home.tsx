@@ -125,6 +125,7 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
   const [packageType, setPackageType] = useState<PackageType | ''>('');
   const [packageName, setPackageName] = useState('');
   const [firstName, setFirstName] = useState('');
+  const [email, setEmail] = useState('');
   const [lastName, setLastName] = useState('');
   const [documentType, setDocumentType] = useState('Cédula de ciudadanía');
   const [documentNumber, setDocumentNumber] = useState('');
@@ -288,6 +289,7 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
       lastName: titular.lastName,
       passenger: titular.name,
       phone: `${phoneCountryCode} ${phone.trim()}`,
+      ...(email.trim() && { email: email.trim() }),
       cedula: titular.cedula,
       documentType: titular.documentType,
       route: requestedRoute,
@@ -662,6 +664,13 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
                     <input id="whatsapp-number" required type="tel" inputMode="numeric" autoComplete="tel-national" minLength={phoneCountryCode === '+57' ? 10 : 7} maxLength={15} pattern={phoneCountryCode === '+57' ? '3[0-9]{9}' : '[0-9]{7,15}'} title={phoneCountryCode === '+57' ? 'Ingresa un celular colombiano de 10 dígitos que empiece por 3.' : 'Ingresa entre 7 y 15 dígitos.'} placeholder="Ej.: 3134902197" value={phone} onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 15))} style={{ width: '100%', padding: '10px', borderRadius: '8px' }} />
                   </div>
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="quote-email" style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: 'var(--wd-ink)' }}>Correo electrónico (opcional)</label>
+                <input id="quote-email" name="email" type="email" autoComplete="email" maxLength={254}
+                  placeholder="nombre@ejemplo.com" value={email} onChange={e => setEmail(e.target.value)}
+                  style={{ width: '100%', padding: '10px', borderRadius: '8px' }} />
               </div>
 
               <div>

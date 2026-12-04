@@ -36,6 +36,7 @@ export interface Booking {
   lastName?: string;
   passenger: string;
   phone: string;
+  email?: string;
   cedula: string;
   documentType?: string;
   route: string;
