@@ -48,6 +48,8 @@ Con `SMTP_PASSWORD` configurada, el formulario envía cada aviso desde y hacia e
 
 Durante la transición, las instalaciones sin `SMTP_PASSWORD` siguen usando la configuración previa de Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL` y `QUOTE_NOTIFICATION_EMAIL`).
 
+Las solicitudes públicas con correo generan una confirmación para el viajero desde `info@wdtravelsas.com`. Configura esa dirección en GoDaddy como alias de envío autorizado del buzón comercial para usar la misma contraseña SMTP.
+
 Al iniciar el servidor, se crea la cuenta inicial en la colección MongoDB `users` si no existe; su documento contiene `email`, `passwordHash`, `role` (`admin` o `advisor`) y `createdAt`. Si la cuenta inicial ya existe, el arranque no reemplaza su contraseña. La página principal conserva el formulario público de cotización y no muestra controles de acceso administrativo. Para iniciar sesión, abre directamente `https://wd-travel.onrender.com/wdtraveladmin`. La sesión usa una cookie `HttpOnly` firmada que vence en 8 horas. Hay límite de intentos fallidos de inicio de sesión.
 
 Ambos roles pueden consultar y editar cotizaciones y registrar/editar compras. Solo `admin` puede consultar ventas y eliminar cotizaciones o compras; esas restricciones se verifican en el servidor además de ocultar las acciones en la interfaz. La creación pública de cotizaciones sigue disponible.
