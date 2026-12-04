@@ -11,6 +11,7 @@ const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
 const QRCode = require('qrcode');
 const nodemailer = require('nodemailer');
+const { escapeHtml, tripDetails, buildCustomerConfirmation } = require('./quote-email.cjs');
 const helmet = require('helmet');
 const { buildPublicQuote } = require('./public-quote.cjs');
 const { reserveAttempt, refundAttempt } = require('./rate-limit.cjs');
@@ -662,23 +663,6 @@ app.post('/api/admin/logout', async (request, response, next) => {
   response.json({ authenticated: false });
 });
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function formatQuoteDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return value || '';
-  }
-  const [year, month, day] = value.split('-');
-  return `${day}/${month}/${year}`;
-}
-
 async function sendQuoteNotification(quote) {
   if (!quoteSmtp && (!RESEND_API_KEY || !RESEND_FROM_EMAIL || !QUOTE_NOTIFICATION_EMAIL)) {
     console.error(
@@ -692,62 +676,13 @@ async function sendQuoteNotification(quote) {
     .join(' ')
     || quote.passenger
     || 'Cliente';
-  const childCount = Number(quote.childCount) || 0;
-  const childAges = Array.isArray(quote.childAges)
-    ? quote.childAges.filter(age => Number.isInteger(age)).join(', ')
-    : '';
-  const serviceLabels = {
-    TIQUETE: 'Tiquete',
-    HOTEL: 'Hotel',
-    TIQUETE_HOTEL: 'Tiquete y Hotel',
-    PAQUETES: 'Paquetes'
-  };
-  const serviceType = Object.prototype.hasOwnProperty.call(serviceLabels, quote.serviceType)
-    ? quote.serviceType
-    : quote.isPackage
-      ? (quote.packageType || quote.packageName ? 'PAQUETES' : 'TIQUETE_HOTEL')
-      : 'TIQUETE';
-  const service = serviceLabels[serviceType];
-  const isHotelOnly = serviceType === 'HOTEL';
-  const tripType = isHotelOnly
-    ? 'Estadía'
-    : quote.tripType === 'ROUND_TRIP' || quote.returnDate
-      ? 'Ida y vuelta'
-      : 'Solo ida';
-  const packageTypeLabels = {
-    'paquetes-migratorios': 'Paquete migratorio',
-    'paquetes-hotel-vuelos': 'Paquetes de hotel y vuelos',
-    'paquetes-laborales': 'Paquetes con oferta laboral',
-    'asistencias-viaje': 'Asistencias de viaje'
-  };
-  const packageTypeLabel = typeof quote.packageType === 'string' &&
-    Object.prototype.hasOwnProperty.call(packageTypeLabels, quote.packageType)
-    ? packageTypeLabels[quote.packageType]
-    : '';
   const details = [
     { label: 'Nombre', value: passengerName },
     { label: 'Teléfono / WhatsApp', value: quote.phone },
     { label: 'Correo electrónico', value: quote.email },
     { label: 'Tipo de documento', value: quote.documentType },
-    { label: 'Ruta', value: quote.route },
-    { label: 'Tipo de viaje', value: tripType },
-    { label: isHotelOnly ? 'Fecha de ingreso' : 'Fecha de ida', value: formatQuoteDate(quote.travelDate) },
-    ...(quote.returnDate
-      ? [{ label: isHotelOnly ? 'Fecha de salida' : 'Fecha de regreso', value: formatQuoteDate(quote.returnDate) }]
-      : []),
-    { label: 'Adultos', value: String(Number(quote.adultCount) || 0) },
-    { label: 'Niños', value: String(childCount) },
-    ...(childCount > 0 && childAges
-      ? [{ label: 'Edades de los niños', value: childAges }]
-      : []),
-    { label: 'Servicio solicitado', value: service },
-    ...(quote.isPackage && packageTypeLabel
-      ? [{ label: 'Tipo de paquete', value: packageTypeLabel }]
-      : []),
-    ...(quote.isPackage && typeof quote.packageName === 'string' && quote.packageName.trim()
-      ? [{ label: 'Paquete de interés', value: quote.packageName.trim() }]
-      : [])
-  ].filter(detail => detail.value !== undefined && detail.value !== null && detail.value !== '');
+    ...tripDetails(quote)
+  ].filter(detail => detail.value);
 
   const text = [
     'NUEVA SOLICITUD DE COTIZACIÓN',
@@ -810,6 +745,21 @@ async function sendQuoteNotification(quote) {
     return true;
   } catch (error) {
     console.error('Error enviando el aviso de cotización:', error.code || error.name, error.responseCode || '');
+    return false;
+  }
+}
+
+async function sendCustomerConfirmation(quote) {
+  if (!quote.email) return null;
+  if (!quoteSmtp) return false;
+  try {
+    const recipientKey = createHash('sha256').update(quote.email.toLowerCase()).digest('hex');
+    const slot = await reserveAttempt(rateLimitsCollection, `quote-confirmation:${recipientKey}`, QUOTE_MAX_SUBMISSIONS, QUOTE_WINDOW_MS);
+    if (!slot) return false;
+    await quoteSmtp.sendMail(buildCustomerConfirmation(quote));
+    return true;
+  } catch (error) {
+    console.error('Error enviando la confirmación al viajero:', error.code || error.name, error.responseCode || '');
     return false;
   }
 }
@@ -1094,8 +1044,11 @@ app.post('/api/quotes', async (request, response) => {
     const result = await quotesCollection.insertOne(savedQuote);
     console.log(`Cotización guardada correctamente: ${result.insertedId}`);
 
-    const notificationSent = await sendQuoteNotification(fields);
-    response.status(201).json({ saved: true, id: fields.id, notificationSent });
+    const [notificationSent, customerConfirmationSent] = await Promise.all([
+      sendQuoteNotification(fields),
+      sendCustomerConfirmation(fields)
+    ]);
+    response.status(201).json({ saved: true, id: fields.id, notificationSent, customerConfirmationSent });
   } catch (error) {
     console.error('Error guardando la cotización:', error);
     response.status(500).json({ error: 'No fue posible guardar la cotización.' });

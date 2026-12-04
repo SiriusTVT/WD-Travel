@@ -83,6 +83,7 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   // Campo trampa: los humanos no lo ven; los bots suelen llenarlo.
   const [website, setWebsite] = useState('');
+  const [customerConfirmationSent, setCustomerConfirmationSent] = useState<boolean | null>(null);
   const [notificationSent, setNotificationSent] = useState<boolean | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   // Cada carga de la página empieza con un destino distinto al azar.
@@ -333,8 +334,9 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
         throw new Error('No fue posible guardar la cotización.');
       }
 
-      const result: { id: string; notificationSent?: boolean } = await response.json();
+      const result: { id: string; notificationSent?: boolean; customerConfirmationSent?: boolean | null } = await response.json();
       setNotificationSent(result.notificationSent === true);
+      setCustomerConfirmationSent(result.customerConfirmationSent ?? null);
       onBookingSubmit({ ...booking, id: result.id });
       setSubmitted(true);
     } catch (error) {
@@ -606,6 +608,13 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
               <p style={{ margin: 0 }}>
                 Cotización de <strong>{SERVICE_TYPE_LABELS[bookingType]}</strong> registrada para: <strong>{requestedRoute}</strong>. Nos pondremos en contacto lo más pronto posible.
               </p>
+              {customerConfirmationSent !== null && (
+                <p role="status" style={{ margin: '12px 0 0' }}>
+                  {customerConfirmationSent
+                    ? <>Enviamos el resumen de tu solicitud a <strong>{email.trim()}</strong>.</>
+                    : 'Tu solicitud quedó registrada. No pudimos enviarte el resumen por correo.'}
+                </p>
+              )}
               {notificationSent === false && (
                 <p role="status" style={{ margin: '12px 0 0', color: '#92400e' }}>
                   La cotización quedó registrada, pero no se pudo enviar el aviso por correo al equipo. No es necesario volver a enviarla.
