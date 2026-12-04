@@ -19,6 +19,10 @@ function buildPublicQuote(input, now = new Date()) {
   const { firstName, lastName, documentType, cedula, phone, serviceType, tripType,
     route, travelDate, returnDate, hasDifferentReturnRoute, returnOrigin, returnDestination,
     adultCount, childCount, childAges, packageType, packageName } = input;
+  const email = typeof input.email === 'string' ? input.email.trim() : '';
+  // Match the browser's single-address email input, including its domain-label rules.
+  const emailFormat = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+  if (!optionalText(input.email, 254) || (email && !emailFormat.test(email))) return null;
   const documentFormat = documentType === 'Pasaporte' ? /^[a-z\d]{6,15}$/i : /^\d{5,15}$/;
   if (![firstName, lastName].every(name => typeof name === 'string' && personName.test(name))
     || !documentTypes.has(documentType) || typeof cedula !== 'string' || !documentFormat.test(cedula)
@@ -37,6 +41,7 @@ function buildPublicQuote(input, now = new Date()) {
   const passenger = firstName + ' ' + lastName;
   return {
     id: randomUUID(), firstName, lastName, passenger, documentType, cedula, phone,
+    ...(email && { email }),
     passengers: [{ firstName, lastName, name: passenger, documentType, cedula }],
     serviceType, tripType, route, travelDate, returnDate: needsReturn ? returnDate : '',
     hasDifferentReturnRoute: hasDifferentReturnRoute === true,

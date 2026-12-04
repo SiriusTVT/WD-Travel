@@ -22,7 +22,7 @@ export const PrivacyPolicy: FC<PrivacyPolicyProps> = ({ onBackToSite }) => (
 
       <section style={sectionStyle}>
         <h2 style={headingStyle}>2. Datos que recolectamos</h2>
-        <p>Cuando solicitas una cotización recolectamos nombre, apellidos, tipo y número de documento (incluida la cédula), teléfono, ruta, fechas de viaje, número de viajeros y los datos de los pasajeros que nos indiques.</p>
+        <p>Cuando solicitas una cotización recolectamos nombre, apellidos, tipo y número de documento (incluida la cédula), teléfono, correo electrónico si lo proporcionas, ruta, fechas de viaje, número de viajeros y los datos de los pasajeros que nos indiques.</p>
       </section>
 
       <section style={sectionStyle}>
@@ -50,7 +50,7 @@ export const PrivacyPolicy: FC<PrivacyPolicyProps> = ({ onBackToSite }) => (
         <p>Conservamos los datos mientras sean necesarios para la finalidad descrita y para cumplir las obligaciones legales aplicables.</p>
       </section>
 
-      <p style={{ marginTop: '36px', color: 'var(--wd-muted)', fontSize: '0.88rem' }}>Última actualización: noviembre de 2026.</p>
+      <p style={{ marginTop: '36px', color: 'var(--wd-muted)', fontSize: '0.88rem' }}>Última actualización: diciembre de 2026.</p>
     </main>
   </div>
 );
