@@ -10,6 +10,7 @@ const AdminLogin = lazy(() => import('./pages/AdminLogin').then(module => ({ def
 const CreateCount = lazy(() => import('./pages/CreateCount').then(module => ({ default: module.CreateCount })));
 const Admin = lazy(() => import('./pages/Admin').then(module => ({ default: module.Admin })));
 
+const Shifts = lazy(() => import('./pages/Shifts'));
 const ADMIN_PATH = '/wdtraveladmin';
 // Tiempo sin actividad (o con la pestaña oculta) antes de cerrar la sesión administrativa.
 const ADMIN_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -92,7 +93,7 @@ function App() {
   }, []);
 
   const handleAdminLogin = useCallback(async (role: 'admin' | 'advisor') => {
-    await loadAdminData(role);
+    if (role === 'admin') await loadAdminData(role);
     setAdminRole(role);
   }, [loadAdminData]);
 
@@ -138,7 +139,7 @@ function App() {
         if (session.role !== 'admin' && session.role !== 'advisor') {
           throw new Error('El servidor devolvió un rol de usuario inválido.');
         }
-        await loadAdminData(session.role);
+        if (session.role === 'admin') await loadAdminData(session.role);
         if (isMounted) setAdminRole(session.role);
       } catch (error) {
         console.error('No fue posible restaurar la sesión administrativa:', error);
@@ -221,7 +222,9 @@ function App() {
           onAdminLogout={handleAdminLogout}
         />
         <Suspense fallback={null}>
-          <Admin bookings={bookings} setBookings={setBookings} role={adminRole} />
+          <Shifts role={adminRole} load={loadAdminData}>
+            <Admin bookings={bookings} setBookings={setBookings} role={adminRole} />
+          </Shifts>
         </Suspense>
       </div>
     );
