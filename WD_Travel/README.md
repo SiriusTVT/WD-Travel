@@ -42,11 +42,11 @@ En Render, configura estas variables de entorno:
 - `ADMIN_SESSION_SECRET`: secreto aleatorio largo para firmar las sesiones.
 - `CREATE_ACCOUNT_SECRET`: código secreto de al menos 32 caracteres para abrir el gestor oculto de cuentas.
 - `TOTP_ENCRYPTION_KEY`: clave de al menos 32 caracteres que cifra los secretos del doble factor y las cédulas guardadas en la base de datos. Si cambia, los códigos y las cédulas cifradas dejan de poder leerse; no la cambies sin migrar los datos.
-- `RESEND_API_KEY`: clave API de Resend.
-- `RESEND_FROM_EMAIL`: remitente autorizado/verificado en Resend (por ejemplo, `WD Travel <cotizaciones@tu-dominio.com>`).
-- `QUOTE_NOTIFICATION_EMAIL`: dirección de correo del administrador que recibirá los avisos de cotización.
+- `SMTP_PASSWORD`: contraseña del buzón Titan de GoDaddy `comercial@wdtravelsas.com`. Guárdala en **Render → WD-Travel → Environment** y aplica el cambio con **Save and deploy**.
 
-El remitente (`RESEND_FROM_EMAIL`) y el destinatario (`QUOTE_NOTIFICATION_EMAIL`) cumplen funciones distintas. Para entregar avisos a otros destinatarios, verifica en Resend un dominio propio y usa como remitente una dirección de ese dominio; no uses el correo personal del administrador como remitente a menos que su dominio esté verificado en Resend. Si Resend rechaza el envío, revisa los logs del servicio en Render para ver el detalle devuelto por la API.
+Con `SMTP_PASSWORD` configurada, el formulario envía cada aviso desde y hacia el buzón comercial por SMTP seguro (puerto 465). Las solicitudes quedan guardadas en el panel aunque falle el envío del correo.
+
+Durante la transición, las instalaciones sin `SMTP_PASSWORD` siguen usando la configuración previa de Resend (`RESEND_API_KEY`, `RESEND_FROM_EMAIL` y `QUOTE_NOTIFICATION_EMAIL`).
 
 Al iniciar el servidor, se crea la cuenta inicial en la colección MongoDB `users` si no existe; su documento contiene `email`, `passwordHash`, `role` (`admin` o `advisor`) y `createdAt`. Si la cuenta inicial ya existe, el arranque no reemplaza su contraseña. La página principal conserva el formulario público de cotización y no muestra controles de acceso administrativo. Para iniciar sesión, abre directamente `https://wd-travel.onrender.com/wdtraveladmin`. La sesión usa una cookie `HttpOnly` firmada que vence en 8 horas. Hay límite de intentos fallidos de inicio de sesión.
 
