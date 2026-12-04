@@ -10,6 +10,7 @@ const { promisify } = require('node:util');
 const express = require('express');
 const { MongoClient, ObjectId } = require('mongodb');
 const QRCode = require('qrcode');
+const nodemailer = require('nodemailer');
 const helmet = require('helmet');
 const { buildPublicQuote } = require('./public-quote.cjs');
 const { reserveAttempt, refundAttempt } = require('./rate-limit.cjs');
@@ -39,6 +40,18 @@ const scryptAsync = promisify(scrypt);
 const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const RESEND_FROM_EMAIL = process.env.RESEND_FROM_EMAIL;
 const QUOTE_NOTIFICATION_EMAIL = process.env.QUOTE_NOTIFICATION_EMAIL;
+const commercialMailbox = 'comercial@wdtravelsas.com';
+const quoteSmtp = process.env.SMTP_PASSWORD
+  ? nodemailer.createTransport({
+      host: 'smtpout.secureserver.net',
+      port: 465,
+      secure: true,
+      auth: { user: commercialMailbox, pass: process.env.SMTP_PASSWORD },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000
+    })
+  : null;
 const TOTP_ENCRYPTION_KEY = process.env.TOTP_ENCRYPTION_KEY;
 const ENCRYPTED_PREFIX = 'enc:';
 const QUOTE_WINDOW_MS = 10 * 60 * 1000;
@@ -667,9 +680,9 @@ function formatQuoteDate(value) {
 }
 
 async function sendQuoteNotification(quote) {
-  if (!RESEND_API_KEY || !RESEND_FROM_EMAIL || !QUOTE_NOTIFICATION_EMAIL) {
+  if (!quoteSmtp && (!RESEND_API_KEY || !RESEND_FROM_EMAIL || !QUOTE_NOTIFICATION_EMAIL)) {
     console.error(
-      'No se envió el aviso de cotización: configura RESEND_API_KEY, RESEND_FROM_EMAIL y QUOTE_NOTIFICATION_EMAIL.'
+      'No se envió el aviso de cotización: configura SMTP_PASSWORD para el buzón comercial.'
     );
     return false;
   }
@@ -767,7 +780,12 @@ async function sendQuoteNotification(quote) {
     </div>
   `;
 
+  const message = { subject: `Nueva solicitud de cotización - ${passengerName}`, text, html };
   try {
+    if (quoteSmtp) {
+      await quoteSmtp.sendMail({ from: { name: 'WD Travel', address: commercialMailbox }, to: commercialMailbox, ...message });
+      return true;
+    }
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -777,9 +795,7 @@ async function sendQuoteNotification(quote) {
       body: JSON.stringify({
         from: RESEND_FROM_EMAIL,
         to: [QUOTE_NOTIFICATION_EMAIL],
-        subject: `Nueva solicitud de cotización - ${passengerName}`,
-        text,
-        html
+        ...message
       })
     });
 
@@ -792,7 +808,7 @@ async function sendQuoteNotification(quote) {
     }
     return true;
   } catch (error) {
-    console.error('Error enviando el aviso de cotización:', error);
+    console.error('Error enviando el aviso de cotización:', error.code || error.name, error.responseCode || '');
     return false;
   }
 }
