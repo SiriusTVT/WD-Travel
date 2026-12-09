@@ -595,7 +595,7 @@ app.post('/api/admin/login', async (request, response, next) => {
 
 app.get('/api/shifts/mine', requireAdvisor, async (request, response) => {
   const row = await shiftsCollection.findOne(shiftKey(request.authUser), {
-    projection: { day: 1, active: 1, enteredAt: 1, exitedAt: 1 }
+    projection: { day: 1, active: 1, enteredAt: 1, lunchStartedAt: 1, lunchEndedAt: 1, exitedAt: 1 }
   });
   response.json({ shift: row });
 });
@@ -617,6 +617,21 @@ app.post('/api/shifts/entry', requireAdvisor, async (request, response) => {
     throw error;
   }
   response.status(201).json({ ok: true });
+});
+
+app.post('/api/shifts/lunch/:action', requireAdvisor, async (request, response) => {
+  const { action } = request.params;
+  if (action !== 'start' && action !== 'end') return response.sendStatus(404);
+  const starting = action === 'start';
+  const now = new Date();
+  const result = await shiftsCollection.updateOne({
+    ...shiftKey(request.authUser, now), active: true,
+    lunchStartedAt: { $exists: !starting }, lunchEndedAt: { $exists: false }
+  }, { $set: { [starting ? 'lunchStartedAt' : 'lunchEndedAt']: now } });
+  if (!result.matchedCount) return response.status(409).json({
+    error: 'La jornada actual no permite registrar esta marca de almuerzo.'
+  });
+  response.json({ ok: true });
 });
 
 app.post('/api/shifts/exit', requireAdvisor, async (request, response) => {
