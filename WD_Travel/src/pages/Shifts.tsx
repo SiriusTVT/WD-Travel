@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import './shifts.css';
 
-type Shift = { day: string; enteredAt: string; lunchStartedAt?: string; lunchEndedAt?: string; exitedAt?: string; active?: boolean };
+type Shift = { day: string; paidQuoteCount?: number; enteredAt: string; lunchStartedAt?: string; lunchEndedAt?: string; exitedAt?: string; active?: boolean };
 type RecordRow = Shift & { _id: string; name: string; cedula: string; email: string; observation?: string };
 type Report = { today: string; day: string; rows: RecordRow[] };
 const clock = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit' });
@@ -69,12 +69,12 @@ function ShiftReport() {
     {report && <>
       {report.day === report.today && <p><strong>En labor ahora</strong> · {report.rows.filter(row => row.active && !atLunch(row)).map(row => row.name).join(', ') || 'Ningún asesor'}</p>}
       {report.rows.length ? <div className="wd-shift-scroll"><table><caption>Registro del {report.day} · Hora de Colombia</caption>
-        <thead><tr>{['Nombre', 'Cédula', 'Correo', 'Entrada', 'Salida a almorzar', 'Regreso del almuerzo', 'Salida de jornada', 'Observación'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{['Nombre', 'Cédula', 'Correo', 'Entrada', 'Salida a almorzar', 'Regreso del almuerzo', 'Salida de jornada', 'Cotizaciones pagadas', 'Observación'].map(label => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{report.rows.map(row => <tr key={row._id}><td>{row.name}</td><td>{row.cedula}</td><td>{row.email}</td><td>{time(row.enteredAt)}</td><td>{row.lunchStartedAt ? time(row.lunchStartedAt) : '—'}</td><td>{row.lunchEndedAt ? time(row.lunchEndedAt) : '—'}</td><td>{row.exitedAt ? time(row.exitedAt) : row.active ? (atLunch(row) ? 'En almuerzo' : 'En labor') : 'Sin registrar'}
           {report.day === report.today && row.exitedAt && !row.active && <button disabled={!!pending} onClick={() => void reopen(row)}>
             {pending === row._id ? 'Reabriendo…' : 'Reabrir jornada'}
           </button>}
-        </td><td>{row.observation || '—'}</td></tr>)}</tbody>
+        </td><td>{row.paidQuoteCount ?? (row.day === report.today ? 0 : '—')}</td><td>{row.observation || '—'}</td></tr>)}</tbody>
       </table></div> : <p>Sin registros para esta fecha.</p>}
     </>}
   </section>;
@@ -135,6 +135,7 @@ function AdvisorShift({ load, children }: Omit<Props, 'role'>) {
   return <>
     <section className="wd-shift">
       {error && <p role="alert">{error}</p>}
+      {shift && <p>Cotizaciones que completaste con pago total hoy: <strong>{shift.paidQuoteCount ?? 0}</strong></p>}
       {shift === undefined ? <p>Consultando tu jornada…</p> : shift?.active ? <>
         <strong>Entrada de jornada a las {time(shift.enteredAt)}</strong>
         {shift.lunchStartedAt && <p>Salida a almorzar a las {time(shift.lunchStartedAt)}{shift.lunchEndedAt && <> · Regreso a las {time(shift.lunchEndedAt)}</>}</p>}
