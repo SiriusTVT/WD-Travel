@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import './shifts.css';
 
-type Shift = { day: string; enteredAt: string; exitedAt?: string; active?: boolean };
+type Shift = { day: string; enteredAt: string; lunchStartedAt?: string; lunchEndedAt?: string; exitedAt?: string; active?: boolean };
 type RecordRow = Shift & { _id: string; name: string; cedula: string; email: string; observation?: string };
 type Report = { today: string; day: string; rows: RecordRow[] };
 const clock = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit' });
@@ -16,6 +16,8 @@ async function api(path: string, body?: object) {
   return data;
 }
 const message = (error: unknown) => error instanceof Error ? error.message : 'No hay conexión con el servidor.';
+
+const atLunch = (shift: Shift) => !!shift.lunchStartedAt && !shift.lunchEndedAt;
 
 function ShiftReport() {
   const [day, setDay] = useState('');
@@ -44,10 +46,10 @@ function ShiftReport() {
     <button onClick={() => setDay('')}>Hoy</button>
     {error && <p role="alert">{error}</p>}
     {report && <>
-      {report.day === report.today && <p><strong>En labor ahora</strong> · {report.rows.filter(row => row.active).map(row => row.name).join(', ') || 'Ningún asesor'}</p>}
+      {report.day === report.today && <p><strong>En labor ahora</strong> · {report.rows.filter(row => row.active && !atLunch(row)).map(row => row.name).join(', ') || 'Ningún asesor'}</p>}
       {report.rows.length ? <div className="wd-shift-scroll"><table><caption>Registro del {report.day} · Hora de Colombia</caption>
-        <thead><tr>{['Nombre', 'Cédula', 'Correo', 'Entrada', 'Salida', 'Observación'].map(label => <th key={label}>{label}</th>)}</tr></thead>
-        <tbody>{report.rows.map(row => <tr key={row._id}><td>{row.name}</td><td>{row.cedula}</td><td>{row.email}</td><td>{time(row.enteredAt)}</td><td>{row.exitedAt ? time(row.exitedAt) : row.active ? 'En labor' : 'Sin registrar'}</td><td>{row.observation || '—'}</td></tr>)}</tbody>
+        <thead><tr>{['Nombre', 'Cédula', 'Correo', 'Entrada', 'Salida a almorzar', 'Regreso del almuerzo', 'Salida de jornada', 'Observación'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{report.rows.map(row => <tr key={row._id}><td>{row.name}</td><td>{row.cedula}</td><td>{row.email}</td><td>{time(row.enteredAt)}</td><td>{row.lunchStartedAt ? time(row.lunchStartedAt) : '—'}</td><td>{row.lunchEndedAt ? time(row.lunchEndedAt) : '—'}</td><td>{row.exitedAt ? time(row.exitedAt) : row.active ? (atLunch(row) ? 'En almuerzo' : 'En labor') : 'Sin registrar'}</td><td>{row.observation || '—'}</td></tr>)}</tbody>
       </table></div> : <p>Sin registros para esta fecha.</p>}
     </>}
   </section>;
@@ -87,13 +89,11 @@ function AdvisorShift({ load, children }: Omit<Props, 'role'>) {
     return () => { generation.current++; clearInterval(timer); window.removeEventListener('focus', check); };
   }, [load, version]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const body = Object.fromEntries(new FormData(event.currentTarget));
+  async function register(path: string, body: object = {}) {
     setBusy(true);
     setError('');
     try {
-      await api(shift?.active ? 'exit' : 'entry', body);
+      await api(path, body);
       setExitForm(false);
     } catch (e) { setError(message(e)); }
     finally {
@@ -103,12 +103,20 @@ function AdvisorShift({ load, children }: Omit<Props, 'role'>) {
       setBusy(false);
     }
   }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void register(shift?.active ? 'exit' : 'entry', Object.fromEntries(new FormData(event.currentTarget)));
+  }
   return <>
     <section className="wd-shift">
       {error && <p role="alert">{error}</p>}
       {shift === undefined ? <p>Consultando tu jornada…</p> : shift?.active ? <>
-        <strong>En labor desde las {time(shift.enteredAt)}</strong>
-        <button onClick={() => setExitForm(!exitForm)}>{exitForm ? 'Cancelar' : 'Registrar salida'}</button>
+        <strong>Entrada de jornada a las {time(shift.enteredAt)}</strong>
+        {shift.lunchStartedAt && <p>Salida a almorzar a las {time(shift.lunchStartedAt)}{shift.lunchEndedAt && <> · Regreso a las {time(shift.lunchEndedAt)}</>}</p>}
+        {!shift.lunchEndedAt && <button disabled={busy} onClick={() => void register(atLunch(shift) ? 'lunch/end' : 'lunch/start')}>
+          {atLunch(shift) ? 'Registrar regreso del almuerzo' : 'Registrar salida a almorzar'}
+        </button>}
+        <button disabled={busy} onClick={() => setExitForm(!exitForm)}>{exitForm ? 'Cancelar' : 'Registrar salida de jornada'}</button>
         {exitForm && <form onSubmit={submit}><label>Observación (opcional)<textarea name="observation" maxLength={2000} /></label><button disabled={busy}>Confirmar salida</button></form>}
       </> : shift?.exitedAt ? <p>Jornada finalizada. Registraste tu salida a las {time(shift.exitedAt)}.</p> :
         <form onSubmit={submit}><h1>Registra tu entrada</h1><p>Completa tus datos para empezar a trabajar.</p>
