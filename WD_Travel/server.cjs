@@ -595,7 +595,7 @@ app.post('/api/admin/login', async (request, response, next) => {
 
 app.get('/api/shifts/mine', requireAdvisor, async (request, response) => {
   const row = await shiftsCollection.findOne(shiftKey(request.authUser), {
-    projection: { day: 1, active: 1, enteredAt: 1, lunchStartedAt: 1, lunchEndedAt: 1, exitedAt: 1 }
+    projection: { paidQuoteCount: 1, day: 1, active: 1, enteredAt: 1, lunchStartedAt: 1, lunchEndedAt: 1, exitedAt: 1 }
   });
   response.json({ shift: row });
 });
@@ -610,7 +610,7 @@ app.post('/api/shifts/entry', requireAdvisor, async (request, response) => {
   try {
     await shiftsCollection.insertOne({
       ...shiftKey(request.authUser, now), email: request.authUser.email, name: name.trim(),
-      ...protectSensitiveFields({ cedula }), enteredAt: now, active: true
+      ...protectSensitiveFields({ cedula }), enteredAt: now, active: true, paidQuoteCount: 0
     });
   } catch (error) {
     if (error.code === 11000) return response.status(409).json({ error: 'Ya registraste tu entrada de hoy.' });
@@ -1195,6 +1195,28 @@ function isValidCommission(value) {
     && value <= 1000000000;
 }
 
+function isFullyPaid(sale) {
+  const total = Number(sale.totalValue);
+  const paid = Number(sale.paidAmount);
+  return sale.paymentStatus === 'PAGADO' && Number.isFinite(total) && total > 0
+    && Number.isFinite(paid) && paid >= total;
+}
+
+// The payment, its attribution and the shift total commit together.
+async function recordQuotePayment(quote, user, session) {
+  const now = new Date();
+  const key = shiftKey(user, now);
+  const claim = await mongoClient.db().collection('paid_quote_completions').updateOne(
+    { _id: quote._id }, { $setOnInsert: { ...key, role: user.role, at: now } }, { upsert: true, session }
+  );
+  if (!claim.upsertedCount || user.role !== 'advisor') return;
+  const shift = await shiftsCollection.updateOne({ ...key, active: true },
+    { $inc: { paidQuoteCount: 1 } }, { session });
+  if (!shift.matchedCount) {
+    throw Object.assign(new Error('Registra tu entrada antes de completar el pago.'), { status: 409 });
+  }
+}
+
 // Registrar compra / mover cotización al esquema de ventas_realizadas
 app.post(['/api/sales', '/api/purchases'], requireAdmin, requireClientLock, async (request, response) => {
   const { quoteId, ...saleData } = request.body || {};
@@ -1234,22 +1256,6 @@ app.post(['/api/sales', '/api/purchases'], requireAdmin, requireClientLock, asyn
 
     // Preparar el registro para el esquema de ventas realizadas.
     const id = saleData.id || (targetQuoteId ? String(targetQuoteId) : randomBytes(16).toString('hex'));
-    const existingSale = await salesCollection.findOne(buildIdFilter(id));
-    if (existingSale) {
-      if (targetQuoteId && (
-        String(targetQuoteId) === String(id) ||
-        String(existingSale.originQuoteId || '') === String(targetQuoteId)
-      )) {
-        await quotesCollection.updateOne(buildIdFilter(targetQuoteId), {
-          $set: { quoteStatus: 'PURCHASED', purchaseId: id, purchasedAt: new Date() }
-        });
-        response.json({ saved: true, id, alreadyRegistered: true });
-        return;
-      }
-      response.status(409).json({ error: 'Ya existe una compra con este identificador. No se modificó el registro anterior.' });
-      return;
-    }
-
     const newSale = protectBookingFields({
       ...saleData,
       id,
@@ -1271,16 +1277,35 @@ app.post(['/api/sales', '/api/purchases'], requireAdmin, requireClientLock, asyn
       createdAt: new Date()
     });
 
-    await salesCollection.insertOne(newSale);
     if (targetQuoteId) {
-      await quotesCollection.updateOne(buildIdFilter(targetQuoteId), {
-        $set: { quoteStatus: 'PURCHASED', purchaseId: id, purchasedAt: new Date() }
-      });
+      const result = await mongoClient.withSession(session => session.withTransaction(async () => {
+        const quote = await quotesCollection.findOne(buildIdFilter(targetQuoteId), { session });
+        if (!quote) throw Object.assign(new Error('La cotización ya no está disponible.'), { status: 409 });
+        if (quote.quoteStatus === 'PURCHASED') {
+          return { saved: true, id: quote.purchaseId, alreadyRegistered: true };
+        }
+        const existing = await salesCollection.findOne(buildIdFilter(id), { session });
+        if (existing && String(existing.originQuoteId || existing.id) !== String(targetQuoteId)) {
+          throw Object.assign(new Error('Ya existe otra compra con este identificador.'), { status: 409 });
+        }
+        if (!existing) await salesCollection.insertOne(newSale, { session });
+        const sent = quote.quoteStatus === 'SENT';
+        await quotesCollection.updateOne({ _id: quote._id }, { $set: {
+          quoteStatus: 'PURCHASED', purchaseId: id, purchasedAt: new Date(), purchasedFromSent: sent
+        } }, { session });
+        if (sent && !existing && isFullyPaid(newSale)) await recordQuotePayment(quote, request.authUser, session);
+        return { saved: true, id, alreadyRegistered: !!existing };
+      }));
+      return response.status(result.alreadyRegistered ? 200 : 201).json(result);
     }
 
-    console.log(`Compra registrada en ventas_realizadas con ID: ${id}`);
+    if (await salesCollection.findOne(buildIdFilter(id))) {
+      return response.status(409).json({ error: 'Ya existe una compra con este identificador.' });
+    }
+    await salesCollection.insertOne(newSale);
     response.status(201).json({ saved: true, id });
   } catch (error) {
+    if (error.status === 409) return response.status(409).json({ error: error.message });
     console.error('Error guardando la compra en ventas_realizadas:', error);
     response.status(500).json({ error: 'No fue posible registrar la compra.' });
   }
@@ -1299,10 +1324,23 @@ app.put(['/api/sales/:id', '/api/purchases/:id'], requireAdmin, requireClientLoc
       response.status(400).json({ error: 'La comisión debe ser un valor entero válido en COP, entre 0 y 1.000.000.000.' });
       return;
     }
-    const result = await salesCollection.updateOne(
-      buildIdFilter(id),
-      { $set: { ...protectBookingFields(updateData), updatedAt: new Date() } }
-    );
+    // The sale's identity and its link to the original quote are immutable.
+    delete updateData.id;
+    delete updateData.originQuoteId;
+    const result = await mongoClient.withSession(session => session.withTransaction(async () => {
+      const sale = await salesCollection.findOne(buildIdFilter(id), { session });
+      if (!sale) return { matchedCount: 0 };
+      if (sale.originQuoteId && !isFullyPaid(sale) && isFullyPaid({ ...sale, ...updateData })) {
+        const quote = await quotesCollection.findOne({
+          ...buildIdFilter(sale.originQuoteId), quoteStatus: 'PURCHASED', purchaseId: sale.id
+        }, { session });
+        if (quote && (quote.purchasedFromSent ?? !!quote.sentAt)) {
+          await recordQuotePayment(quote, request.authUser, session);
+        }
+      }
+      return salesCollection.updateOne({ _id: sale._id },
+        { $set: { ...protectBookingFields(updateData), updatedAt: new Date() } }, { session });
+    }));
     if (result.matchedCount === 0) {
       console.warn(`No se encontró la compra con ID ${id} para actualizar.`);
     } else {
@@ -1310,6 +1348,7 @@ app.put(['/api/sales/:id', '/api/purchases/:id'], requireAdmin, requireClientLoc
     }
     response.json({ updated: true, matchedCount: result.matchedCount });
   } catch (error) {
+    if (error.status === 409) return response.status(409).json({ error: error.message });
     console.error('Error actualizando la compra en ventas_realizadas:', error);
     response.status(500).json({ error: 'No fue posible actualizar la compra.' });
   }
@@ -1358,6 +1397,7 @@ async function start() {
   shiftsCollection = database.collection('advisor_shifts');
   await shiftsCollection.createIndex({ accountId: 1, day: 1 }, { unique: true });
   await shiftsCollection.createIndex({ day: 1, enteredAt: -1 });
+  await database.collection('paid_quote_completions').createIndex({ accountId: 1, day: 1 });
   await database.command({ ping: 1 });
   await usersCollection.createIndex({ email: 1 }, { unique: true });
   await sessionsCollection.createIndex({ tokenHash: 1 }, { unique: true });

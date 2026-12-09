@@ -969,10 +969,16 @@ export const Admin: React.FC<AdminProps> = ({ bookings, setBookings, role }) => 
           throw new Error('Error al registrar compra y mover a ventas realizadas.');
         }
 
-        setBookings(currentBookings => {
-          const filtered = currentBookings.filter(b => b.id !== editingBookingId);
-          return [finalBooking, ...filtered];
-        });
+        const result = await res.json();
+        if (result.alreadyRegistered) {
+          await fetchQuotes();
+          await fetchPurchases();
+        } else {
+          setBookings(currentBookings => {
+            const filtered = currentBookings.filter(b => b.id !== editingBookingId);
+            return [finalBooking, ...filtered];
+          });
+        }
       } catch (error) {
         console.error('Error registrando la compra en la base de datos:', error);
         window.alert('No fue posible mover la cotización a compras en la base de datos. Verifica tu conexión.');
