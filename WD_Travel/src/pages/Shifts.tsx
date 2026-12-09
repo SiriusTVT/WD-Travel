@@ -21,6 +21,9 @@ const atLunch = (shift: Shift) => !!shift.lunchStartedAt && !shift.lunchEndedAt;
 
 function ShiftReport() {
   const [day, setDay] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [pending, setPending] = useState('');
+  const [notice, setNotice] = useState('');
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -39,17 +42,39 @@ function ShiftReport() {
     void refresh();
     const timer = window.setInterval(refresh, 15000);
     return () => { live = false; clearInterval(timer); };
-  }, [day]);
+  }, [day, revision]);
+
+  async function reopen(row: RecordRow) {
+    if (!window.confirm(`¿Reabrir la jornada de ${row.name} para que pueda seguir trabajando?`)) return;
+    setPending(row._id);
+    setNotice('');
+    setError('');
+    try {
+      await api(row._id + '/reopen', { exitedAt: row.exitedAt });
+      setNotice(`Jornada de ${row.name} reabierta.`);
+    } catch (e) {
+      setNotice(message(e));
+    } finally {
+      setReport(null);
+      setRevision(v => v + 1);
+      setPending('');
+    }
+  }
   return <section className="wd-shift">
     <h2>Jornadas de asesores</h2>
     <label>Fecha del registro <input type="date" value={day || report?.day || ''} onChange={e => setDay(e.target.value)} /></label>
     <button onClick={() => setDay('')}>Hoy</button>
     {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {report && <>
       {report.day === report.today && <p><strong>En labor ahora</strong> · {report.rows.filter(row => row.active && !atLunch(row)).map(row => row.name).join(', ') || 'Ningún asesor'}</p>}
       {report.rows.length ? <div className="wd-shift-scroll"><table><caption>Registro del {report.day} · Hora de Colombia</caption>
         <thead><tr>{['Nombre', 'Cédula', 'Correo', 'Entrada', 'Salida a almorzar', 'Regreso del almuerzo', 'Salida de jornada', 'Observación'].map(label => <th key={label}>{label}</th>)}</tr></thead>
-        <tbody>{report.rows.map(row => <tr key={row._id}><td>{row.name}</td><td>{row.cedula}</td><td>{row.email}</td><td>{time(row.enteredAt)}</td><td>{row.lunchStartedAt ? time(row.lunchStartedAt) : '—'}</td><td>{row.lunchEndedAt ? time(row.lunchEndedAt) : '—'}</td><td>{row.exitedAt ? time(row.exitedAt) : row.active ? (atLunch(row) ? 'En almuerzo' : 'En labor') : 'Sin registrar'}</td><td>{row.observation || '—'}</td></tr>)}</tbody>
+        <tbody>{report.rows.map(row => <tr key={row._id}><td>{row.name}</td><td>{row.cedula}</td><td>{row.email}</td><td>{time(row.enteredAt)}</td><td>{row.lunchStartedAt ? time(row.lunchStartedAt) : '—'}</td><td>{row.lunchEndedAt ? time(row.lunchEndedAt) : '—'}</td><td>{row.exitedAt ? time(row.exitedAt) : row.active ? (atLunch(row) ? 'En almuerzo' : 'En labor') : 'Sin registrar'}
+          {report.day === report.today && row.exitedAt && !row.active && <button disabled={!!pending} onClick={() => void reopen(row)}>
+            {pending === row._id ? 'Reabriendo…' : 'Reabrir jornada'}
+          </button>}
+        </td><td>{row.observation || '—'}</td></tr>)}</tbody>
       </table></div> : <p>Sin registros para esta fecha.</p>}
     </>}
   </section>;
