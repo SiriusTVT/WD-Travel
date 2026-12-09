@@ -647,13 +647,39 @@ app.post('/api/shifts/exit', requireAdvisor, async (request, response) => {
   response.json({ ok: true });
 });
 
+app.post('/api/shifts/:id/reopen', requireAdministrator, async (request, response) => {
+  const { id } = request.params;
+  const { exitedAt } = request.body || {};
+  const previousExit = new Date(typeof exitedAt === 'string' ? exitedAt : NaN);
+  if (!ObjectId.isValid(id) || !Number.isFinite(previousExit.getTime())) {
+    return response.status(400).json({ error: 'Selecciona un cierre de jornada válido.' });
+  }
+  const now = new Date();
+  const result = await shiftsCollection.updateOne({
+    _id: new ObjectId(id), day: localDate.format(now), active: { $ne: true }, exitedAt: previousExit
+  }, [
+    { $set: {
+      active: true,
+      reopenings: { $concatArrays: [{ $ifNull: ['$reopenings', []] }, [{
+        exitedAt: '$exitedAt', observation: '$observation', reopenedAt: now,
+        reopenedBy: { $literal: request.authUser.id }
+      }]] }
+    } },
+    { $unset: ['exitedAt', 'observation'] }
+  ]);
+  if (!result.matchedCount) return response.status(409).json({
+    error: 'Solo puedes reabrir el cierre vigente de una jornada de hoy.'
+  });
+  response.json({ ok: true });
+});
+
 app.get('/api/shifts/report', requireAdministrator, async (request, response) => {
   const today = localDate.format(new Date());
   const day = request.query.day ?? today;
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
     return response.status(400).json({ error: 'Selecciona una fecha válida.' });
   }
-  const rows = await shiftsCollection.find({ day }).sort({ enteredAt: -1 }).toArray();
+  const rows = await shiftsCollection.find({ day }, { projection: { reopenings: 0 } }).sort({ enteredAt: -1 }).toArray();
   response.json({ today, day, rows: rows.map(({ accountId, ...row }) => ({
     ...row, ...revealSensitiveFields({ cedula: row.cedula }), active: row.day === today && row.active === true
   })) });
