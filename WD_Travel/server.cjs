@@ -1195,11 +1195,12 @@ function isValidCommission(value) {
     && value <= 1000000000;
 }
 
-function isFullyPaid(sale) {
+function hasRecordedPayment(sale) {
   const total = Number(sale.totalValue);
   const paid = Number(sale.paidAmount);
-  return sale.paymentStatus === 'PAGADO' && Number.isFinite(total) && total > 0
-    && Number.isFinite(paid) && paid >= total;
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(paid) || paid <= 0) return false;
+  return (sale.paymentStatus === 'ABONADO' && paid < total)
+    || (sale.paymentStatus === 'PAGADO' && paid >= total);
 }
 
 // The payment, its attribution and the shift total commit together.
@@ -1213,7 +1214,7 @@ async function recordQuotePayment(quote, user, session) {
   const shift = await shiftsCollection.updateOne({ ...key, active: true },
     { $inc: { paidQuoteCount: 1 } }, { session });
   if (!shift.matchedCount) {
-    throw Object.assign(new Error('Registra tu entrada antes de completar el pago.'), { status: 409 });
+    throw Object.assign(new Error('Registra tu entrada antes de registrar la venta.'), { status: 409 });
   }
 }
 
@@ -1293,7 +1294,7 @@ app.post(['/api/sales', '/api/purchases'], requireAdmin, requireClientLock, asyn
         await quotesCollection.updateOne({ _id: quote._id }, { $set: {
           quoteStatus: 'PURCHASED', purchaseId: id, purchasedAt: new Date(), purchasedFromSent: sent
         } }, { session });
-        if (sent && !existing && isFullyPaid(newSale)) await recordQuotePayment(quote, request.authUser, session);
+        if (sent && !existing && hasRecordedPayment(newSale)) await recordQuotePayment(quote, request.authUser, session);
         return { saved: true, id, alreadyRegistered: !!existing };
       }));
       return response.status(result.alreadyRegistered ? 200 : 201).json(result);
@@ -1330,7 +1331,9 @@ app.put(['/api/sales/:id', '/api/purchases/:id'], requireAdmin, requireClientLoc
     const result = await mongoClient.withSession(session => session.withTransaction(async () => {
       const sale = await salesCollection.findOne(buildIdFilter(id), { session });
       if (!sale) return { matchedCount: 0 };
-      if (sale.originQuoteId && !isFullyPaid(sale) && isFullyPaid({ ...sale, ...updateData })) {
+      const updatedSale = { ...sale, ...updateData };
+      const increasedPayment = Number(updatedSale.paidAmount) > Number(sale.paidAmount || 0);
+      if (sale.originQuoteId && hasRecordedPayment(updatedSale) && (increasedPayment || !hasRecordedPayment(sale))) {
         const quote = await quotesCollection.findOne({
           ...buildIdFilter(sale.originQuoteId), quoteStatus: 'PURCHASED', purchaseId: sale.id
         }, { session });
