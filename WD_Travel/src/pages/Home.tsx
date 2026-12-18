@@ -385,6 +385,15 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
             <button type="button" className="hero-secondary-button" onClick={() => document.querySelector('.packages-section')?.scrollIntoView({ behavior: 'smooth' })}>Explorar paquetes</button>
           </div>
           <div className="hero-trust-line"><span>✦</span> Asesoría personalizada <span>·</span> Respaldo real en cada etapa</div>
+          <div style={{ marginTop: '10px', fontSize: '0.8rem', color: '#fff', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }} aria-label="Nuestras sedes">
+            <span>Sedes:</span>
+            {officeLocations.map((office, index) => (
+              <React.Fragment key={office.city}>
+                {index > 0 && <span aria-hidden="true">·</span>}
+                <a href={office.url} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{office.city}</a>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
         <button
           type="button"
