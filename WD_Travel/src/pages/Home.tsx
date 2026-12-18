@@ -26,7 +26,8 @@ type BookingType = ServiceType;
 const HERO_ROTATION_MS = 2 * 60 * 1000;
 
 const officeLocations = [
-  { city: 'Cali', url: 'https://www.google.com/maps/search/?api=1&query=WD+Travel+SAS+Cali&query_place_id=ChIJ7zAISeKnMI4RGOmmPtvC8RU' },
+  { city: 'Cali', venue: 'C.C. La Estación · Local BP 05', url: 'https://www.google.com/maps/search/?api=1&query=WD+Travel+SAS+Cali&query_place_id=ChIJ7zAISeKnMI4RGOmmPtvC8RU' },
+  { city: 'Soacha', venue: 'C.C. Ventura Terreros', url: 'https://www.google.com/maps/search/?api=1&query=Centro+Comercial+Ventura+Terreros+Soacha&query_place_id=ChIJPcfJ_6qfP44Rurz0vVU6jnw' },
 ];
 
 const travelServices = [
@@ -935,7 +936,11 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
                     <circle cx="12" cy="10" r="3" />
                   </svg>
                 </span>
-                <span><strong>{office.city}</strong><br />Ver en Google Maps ↗</span>
+                <span>
+                  <strong>{office.city}</strong><br />
+                  {office.venue}<br />
+                  Ver en Google Maps ↗
+                </span>
               </a>
             ))}
           </div>
