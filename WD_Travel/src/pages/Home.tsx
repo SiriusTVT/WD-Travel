@@ -428,6 +428,17 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
           <span>Opciones pensadas para tus objetivos, presupuesto y estilo de vida.</span>
         </div>
       </section>
+      <section id="convenios" className="travel-partner" aria-labelledby="partner-title">
+        <img src="/jfk-cooperativa.svg" alt="JFK Cooperativa Financiera" width="712" height="208" loading="lazy" />
+        <div>
+          <span className="section-eyebrow">Convenios y alianzas</span>
+          <h2 id="partner-title">Más oportunidades para hacer realidad tu viaje</h2>
+          <p>En WD Travel tenemos un convenio con JFK Cooperativa Financiera. Consulta con nuestros asesores qué opciones hay para tu próximo viaje.</p>
+          <a href="https://wa.me/573332688678?text=Hola%2C%20WD%20Travel.%20Quisiera%20conocer%20el%20convenio%20con%20JFK%20Cooperativa%20Financiera%20para%20mi%20viaje." target="_blank" rel="noopener noreferrer">
+            Consultar el convenio por WhatsApp <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </section>
       <SectionDivider fill="var(--wd-cream)" />
 
       <section className="presentation-section" aria-labelledby="presentation-title">
@@ -917,6 +928,7 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
           <nav className="site-footer-column" aria-label="Secciones de la página">
             <h3>Secciones</h3>
             <a href="#about-section">Nosotros</a>
+            <a href="#convenios">Convenios y alianzas</a>
             <a href="#packages-section">Paquetes</a>
             <a href="#services-section">Servicios</a>
             <a href="#quote-form">Cotizar viaje</a>
