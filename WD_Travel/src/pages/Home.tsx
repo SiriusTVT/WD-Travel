@@ -25,6 +25,10 @@ type BookingType = ServiceType;
 
 const HERO_ROTATION_MS = 2 * 60 * 1000;
 
+const officeLocations = [
+  { city: 'Cali', url: 'https://www.google.com/maps/search/?api=1&query=WD+Travel+SAS+Cali&query_place_id=ChIJ7zAISeKnMI4RGOmmPtvC8RU' },
+];
+
 const travelServices = [
   {
     title: 'Paquetes vacacionales a medida',
@@ -920,6 +924,18 @@ export const Home: React.FC<HomeProps> = ({ onBookingSubmit }) => {
               >
                 <span className="site-footer-icon">{socialLink.icon}</span>
                 {socialLink.name}
+              </a>
+            ))}
+            <h3 style={{ marginTop: 16 }}>Nuestras sedes</h3>
+            {officeLocations.map(office => (
+              <a key={office.city} href={office.url} target="_blank" rel="noopener noreferrer">
+                <span className="site-footer-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                </span>
+                <span><strong>{office.city}</strong><br />Ver en Google Maps ↗</span>
               </a>
             ))}
           </div>
